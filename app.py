@@ -18,7 +18,10 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 app = Flask(__name__)
 DB_PATH = Path("tourism.db")
-app.secret_key = os.environ.get("SECRET_KEY", "dev-only-change-me")
+app.secret_key = os.environ.get("SECRET_KEY")
+
+if not app.secret_key:
+    raise RuntimeError("SECRET_KEY environment variable is required.")
 app.config.update(
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
@@ -215,25 +218,17 @@ def migrate_ownership():
     with get_connection() as connection:
         tour_columns = {
             row["name"]
-            for row in connection.execute(
-                "PRAGMA table_info(tours)"
-            ).fetchall()
+            for row in connection.execute("PRAGMA table_info(tours)").fetchall()
         }
         if "operator_id" not in tour_columns:
-            connection.execute(
-                "ALTER TABLE tours ADD COLUMN operator_id INTEGER"
-            )
+            connection.execute("ALTER TABLE tours ADD COLUMN operator_id INTEGER")
 
         booking_columns = {
             row["name"]
-            for row in connection.execute(
-                "PRAGMA table_info(bookings)"
-            ).fetchall()
+            for row in connection.execute("PRAGMA table_info(bookings)").fetchall()
         }
         if "public_user_id" not in booking_columns:
-            connection.execute(
-                "ALTER TABLE bookings ADD COLUMN public_user_id INTEGER"
-            )
+            connection.execute("ALTER TABLE bookings ADD COLUMN public_user_id INTEGER")
 
 
 init_db()
@@ -256,11 +251,7 @@ def inject_csrf_token():
 def validate_csrf():
     expected = session.get("csrf_token")
     received = request.form.get("csrf_token", "")
-    if (
-        not expected
-        or not received
-        or not compare_digest(expected, received)
-    ):
+    if not expected or not received or not compare_digest(expected, received):
         abort(400, description="Невалиден CSRF token.")
 
 
@@ -331,8 +322,7 @@ def parse_departure_dates(values, required):
 
     try:
         dates = [
-            datetime.strptime(value, "%Y-%m-%d").date().isoformat()
-            for value in dates
+            datetime.strptime(value, "%Y-%m-%d").date().isoformat() for value in dates
         ]
     except ValueError:
         raise ValueError("Проверете датите на заминаване.") from None
@@ -360,10 +350,13 @@ def login():
         ).fetchone()
 
     if user is None or not check_password_hash(user["password_hash"], password):
-        return render_template(
-            "login.html",
-            error="Невалидно потребителско име или парола.",
-        ), 401
+        return (
+            render_template(
+                "login.html",
+                error="Невалидно потребителско име или парола.",
+            ),
+            401,
+        )
 
     session.clear()
     session["user_id"] = user["id"]
@@ -385,10 +378,13 @@ def register_user(role, status, template):
     email = request.form.get("email", "").strip().lower()
     password = request.form.get("password", "")
     if not validate_registration(username, email, password):
-        return render_template(
-            template,
-            error="Въведете потребителско име, валиден e-mail и парола с поне 8 символа.",
-        ), 400
+        return (
+            render_template(
+                template,
+                error="Въведете потребителско име, валиден e-mail и парола с поне 8 символа.",
+            ),
+            400,
+        )
 
     try:
         with get_connection() as connection:
@@ -407,10 +403,13 @@ def register_user(role, status, template):
                 ),
             )
     except sqlite3.IntegrityError:
-        return render_template(
-            template,
-            error="Това потребителско име или e-mail вече е регистриран.",
-        ), 400
+        return (
+            render_template(
+                template,
+                error="Това потребителско име или e-mail вече е регистриран.",
+            ),
+            400,
+        )
 
     if role == "operator":
         return render_template(
@@ -431,9 +430,7 @@ def register_public():
 def register_operator():
     if request.method == "GET":
         return render_template("register_operator.html")
-    return register_user(
-        "operator", "PENDING_APPROVAL", "register_operator.html"
-    )
+    return register_user("operator", "PENDING_APPROVAL", "register_operator.html")
 
 
 @app.route("/")
@@ -550,9 +547,7 @@ def bookings():
 def admin_tours():
     with get_connection() as connection:
         if session["role"] == "admin":
-            tours = connection.execute(
-                "SELECT * FROM tours ORDER BY id"
-            ).fetchall()
+            tours = connection.execute("SELECT * FROM tours ORDER BY id").fetchall()
         else:
             tours = connection.execute(
                 "SELECT * FROM tours WHERE operator_id = ? ORDER BY id",
@@ -600,9 +595,7 @@ def tour_create():
     except ValueError as error:
         return str(error), 400
 
-    operator_id = (
-        session["user_id"] if session["role"] == "operator" else None
-    )
+    operator_id = session["user_id"] if session["role"] == "operator" else None
     with get_connection() as connection:
         cursor = connection.execute(
             """
@@ -661,10 +654,7 @@ def tour_edit(tour_id):
 
     if tour is None:
         return "Офертата не е намерена.", 404
-    if (
-        session["role"] == "operator"
-        and tour["operator_id"] != session["user_id"]
-    ):
+    if session["role"] == "operator" and tour["operator_id"] != session["user_id"]:
         abort(403)
 
     if request.method == "GET":
@@ -766,10 +756,7 @@ def tour_toggle_is_active(tour_id):
         ).fetchone()
         if tour is None:
             return "Офертата не е намерена.", 404
-        if (
-            session["role"] == "operator"
-            and tour["operator_id"] != session["user_id"]
-        ):
+        if session["role"] == "operator" and tour["operator_id"] != session["user_id"]:
             abort(403)
         connection.execute(
             """
@@ -985,13 +972,11 @@ def booking_cancel(booking_id):
 @role_required("admin")
 def admin_users():
     with get_connection() as connection:
-        users = connection.execute(
-            """
+        users = connection.execute("""
             SELECT id, username, email, role, status, created_at
             FROM users
             ORDER BY id
-            """
-        ).fetchall()
+            """).fetchall()
     return render_template("admin_users.html", users=users)
 
 
@@ -1024,14 +1009,17 @@ def staff_user_create():
     email = request.form.get("email", "").strip().lower()
     password = request.form.get("password", "")
     role = request.form.get("role", "")
-    if (
-        not validate_registration(username, email, password)
-        or role not in ("operator", "admin")
+    if not validate_registration(username, email, password) or role not in (
+        "operator",
+        "admin",
     ):
-        return render_template(
-            "staff_user_form.html",
-            error="Проверете потребителското име, e-mail, паролата и ролята.",
-        ), 400
+        return (
+            render_template(
+                "staff_user_form.html",
+                error="Проверете потребителското име, e-mail, паролата и ролята.",
+            ),
+            400,
+        )
 
     try:
         with get_connection() as connection:
@@ -1044,8 +1032,11 @@ def staff_user_create():
                 (username, email, generate_password_hash(password), role),
             )
     except sqlite3.IntegrityError:
-        return render_template(
-            "staff_user_form.html",
-            error="Това потребителско име или e-mail вече е регистриран.",
-        ), 400
+        return (
+            render_template(
+                "staff_user_form.html",
+                error="Това потребителско име или e-mail вече е регистриран.",
+            ),
+            400,
+        )
     return redirect(url_for("admin_users"))
